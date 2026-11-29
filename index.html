@@ -3936,7 +3936,7 @@ function renderList(){
     return [d.no,d.biz,d.writer,...(d.items||[]).map(i=>i.acct+i.memo+i.vendor)].join(' ').toLowerCase().includes(q);
   }).sort((a,b)=>byNo(b,a));
   $('#app').innerHTML=
-   '<div class="topbar"><h1>결의서 목록</h1><button class="pri" id="bNew">＋ 새 결의서</button>'+(EO()?'':'<button id="bBank">🏦 통장 거래내역 가져오기</button>')+'</div>'
+   '<div class="topbar"><h1>결의서 목록</h1><button class="pri" id="bNew">＋ 새 결의서</button><button id="bRcpt">🧾 영수증 자동 매칭</button>'+(EO()?'':'<button id="bBank">🏦 통장 거래내역 가져오기</button>')+'</div>'
   +'<div class="wrap">'
   +(()=>{const A=adocs(),sum=(k)=>A.filter(d=>dk(d)===k).reduce((a,d)=>a+sumOf(d),0),noP=A.filter(d=>dk(d)!=='in'&&!(d.photos||[]).length&&sumOf(d)>0).length;
     return '<div class="lsum"><div><span>전체 결의서</span><b>'+A.length+'건</b></div><div><span>지출 합계</span><b>'+fmt(sum('out'))+'원</b></div>'+(EO()?'':'<div><span>수입 합계</span><b>'+fmt(sum('in'))+'원</b></div>')+'<div class="'+(noP?'warn':'')+'"><span>증빙 미첨부</span><b>'+noP+'건</b></div></div>'})()
@@ -3958,6 +3958,7 @@ function renderList(){
   $('#q').oninput=e=>{filter=e.target.value;const p=e.target.selectionStart;renderList();const q=$('#q');q.focus();q.setSelectionRange(p,p)};
   $('#bNew').onclick=()=>{if(!S.saved){toast('먼저 설정에서 시설 정보를 입력하고 저장하세요');renderSettings();return}const d=newDoc();docs.push(d);Store.save(d);openDoc(d.id)};
   $('#bPrintSel').onclick=()=>{if(!sel.size){toast('인쇄할 결의서를 체크하세요');return}printDocs(docs.filter(d=>sel.has(d.id)).sort(byNo))};
+  $('#bRcpt').onclick=openReceiptMatch;
   const bbk=$('#bBank');if(bbk)bbk.onclick=()=>{if(!S.saved){toast('먼저 설정에서 시설 정보를 입력하고 저장하세요');renderSettings();return}$('#fileBank').click()};
   const sa=$('#bSplitAll');if(sa)sa.onclick=async()=>{if(!confirm('목이 서로 다른 항목이 섞인 결의서를 목별로 나눕니다. (증빙 사진은 원래 결의서에 남습니다) 진행할까요?'))return;let n=0;for(const d of adocs().filter(isMixed).slice())n+=await splitByMok(d);toast('결의서 '+n+'건을 새로 만들었습니다',4000);renderList()};
   const upd=()=>{PP.y=$('#pY').value;PP.m=$('#pM').value;PP.k='';const L=perDocs();$('#nAll').textContent=L.length;$('#nOut').textContent=L.filter(d=>dk(d)==='out').length;if($('#nIn'))$('#nIn').textContent=L.filter(d=>dk(d)==='in').length;if($('#nRe'))$('#nRe').textContent=L.filter(d=>dk(d)==='re').length};
@@ -4987,6 +4988,92 @@ const OCR={
   async read(canvas){const w=await this.init();const r=await w.recognize(canvas);return r.data.text||''},
   job(fn){const p=this.q.then(fn);this.q=p.catch(()=>{});return p}
 };
+
+/* ---------- 영수증 자동 매칭: 영수증을 읽어 날짜·금액이 같은 결의서에 증빙으로 붙이고 파일명을 바꿉니다 ---------- */
+function openReceiptMatch(){
+  if(!S.saved){toast('먼저 설정에서 시설 정보를 입력하고 저장하세요');renderSettings();return}
+  const pool=()=>adocs().filter(d=>dk(d)!=='in').sort(byNo);
+  const lab=d=>(d.no||'')+' · '+(d.date||'날짜없음')+' · '+fmt(sumOf(d))+'원 · '+(((d.items||[]).find(i=>i.memo)||{}).memo||(((d.items||[])[0]||{}).vendor)||'');
+  const m=document.createElement('div');m.className='modal';document.body.appendChild(m);
+  m.innerHTML='<div class="box" style="max-width:1000px;width:96vw;max-height:92vh;overflow:auto;text-align:left;padding:18px">'
+   +'<div class="row" style="justify-content:space-between"><h3 style="margin:0">🧾 영수증 자동 매칭</h3><button id="rmX">닫기</button></div>'
+   +'<div class="muted" style="margin:6px 0 10px">영수증 사진을 여러 장 올리면 날짜와 합계 금액을 읽어, <b>날짜와 금액이 모두 같은 결의서</b>를 찾아 증빙으로 붙입니다. 읽은 값이 틀리면 직접 고치면 다시 찾습니다. 일치하는 결의서가 정확히 1건인 영수증만 자동으로 체크됩니다. (사진 파일만 가능, PDF는 결의서에서 직접 첨부)</div>'
+   +'<div class="row" style="gap:8px"><button class="pri" id="rmPick">📷 영수증 사진 선택</button><input type="file" id="rmFile" accept="image/*" multiple style="display:none"><span class="muted" id="rmCnt"></span></div>'
+   +'<div id="ocrBar" class="ocrbar"></div><div id="rmList" style="margin-top:10px"></div>'
+   +'<div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><span class="muted" id="rmSum" style="margin-right:auto"></span><button class="pri" id="rmGo" disabled>체크한 영수증 첨부</button></div></div>';
+  const R=[];const $m=q=>m.querySelector(q);
+  $m('#rmX').onclick=()=>m.remove();
+  const safe=t=>String(t||'').replace(/[\\/:*?"<>|\s]+/g,'').slice(0,20);
+  const nameOf=r=>{const ext=((r.f.name||'').match(/\.[A-Za-z0-9]+$/)||['.jpg'])[0].toLowerCase();return (r.date||'날짜미상').replace(/-/g,'')+'_'+(r.amt||0)+(safe(r.vendor)?'_'+safe(r.vendor):'')+ext};
+  const cands=r=>r.date&&r.amt?pool().filter(d=>d.date===r.date&&sumOf(d)===r.amt):[];
+  const sumUp=()=>{const n=R.filter(r=>r.chk&&r.docId&&!r.done).length;$m('#rmGo').disabled=!n;$m('#rmGo').textContent='체크한 영수증 첨부'+(n?' ('+n+'건)':'');$m('#rmSum').textContent=R.length?('읽은 영수증 '+R.length+'장 · 첨부 완료 '+R.filter(r=>r.done).length+'장'):''};
+  function paint(i){
+    const r=R[i],tr=$m('#rr'+i);if(!tr)return;
+    const c=cands(r);
+    if(!r.manual){r.docId=c.length===1?c[0].id:'';r.chk=c.length===1}
+    const st=r.done?'<span class="bdg ok">✔ 첨부함</span>':(r.err&&!r.amt?'<span class="bdg no">읽기 실패 — 직접 입력</span>':(c.length===1?'<span class="bdg ok">일치 1건</span>':(c.length>1?'<span class="bdg no">일치 '+c.length+'건 — 직접 선택</span>':'<span class="bdg no">일치 없음</span>')));
+    tr.querySelector('.rst').innerHTML=st;
+    const sel=tr.querySelector('.rdoc');
+    sel.innerHTML='<option value="">— 결의서 선택 —</option>'+(c.length?'<optgroup label="날짜·금액 일치">'+c.map(d=>'<option value="'+d.id+'">'+esc(lab(d))+'</option>').join('')+'</optgroup>':'')+'<optgroup label="전체 결의서">'+pool().filter(d=>!c.includes(d)).map(d=>'<option value="'+d.id+'">'+esc(lab(d))+'</option>').join('')+'</optgroup>';
+    sel.value=r.docId||'';tr.querySelector('.rck').checked=!!r.chk&&!!r.docId;tr.querySelector('.rck').disabled=!r.docId||r.done;
+    tr.querySelector('.rnm').textContent=nameOf(r);
+    sumUp();
+  }
+  function addRow(r){
+    const i=R.push(r)-1;
+    const tr=document.createElement('div');tr.id='rr'+i;tr.style.cssText='display:grid;grid-template-columns:72px 1fr;gap:10px;padding:10px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;align-items:start';
+    tr.innerHTML='<img src="'+r.url+'" style="width:72px;height:92px;object-fit:cover;border-radius:8px;border:1px solid var(--line)">'
+     +'<div><div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">'
+     +'<label class="rl"><span class="muted">날짜</span><input type="date" class="rd" value="'+(r.date||'')+'"></label>'
+     +'<label class="rl"><span class="muted">금액</span><input type="text" class="ra" inputmode="numeric" value="'+(r.amt?fmt(r.amt):'')+'" style="width:120px;text-align:right"></label>'
+     +'<label class="rl" style="flex:1;min-width:220px"><span class="muted">붙일 결의서</span><select class="rdoc" style="width:100%"></select></label>'
+     +'<label style="display:flex;gap:5px;align-items:center;padding-bottom:8px"><input type="checkbox" class="rck"> 첨부</label><span class="rst" style="padding-bottom:8px"></span></div>'
+     +'<div class="muted rcd" style="margin-top:6px;font-size:12px">저장 파일명: <b class="rnm"></b><span class="rcn"></span></div></div>';
+    $m('#rmList').appendChild(tr);
+    tr.querySelector('.rd').onchange=e=>{r.date=e.target.value;r.manual=false;paint(i)};
+    tr.querySelector('.ra').oninput=e=>{r.amt=num(e.target.value);r.manual=false;paint(i)};
+    tr.querySelector('.ra').onblur=e=>{e.target.value=r.amt?fmt(r.amt):''};
+    tr.querySelector('.rdoc').onchange=e=>{r.manual=true;r.docId=e.target.value;r.chk=!!r.docId;paint(i)};
+    tr.querySelector('.rck').onchange=e=>{r.manual=true;r.chk=e.target.checked;sumUp()};
+    paint(i);return i;
+  }
+  $m('#rmPick').onclick=()=>$m('#rmFile').click();
+  $m('#rmFile').onchange=async e=>{
+    const fs=[...e.target.files].filter(f=>f.type.startsWith('image/'));e.target.value='';
+    let k=0;
+    for(const f of fs){
+      k++;$m('#rmCnt').textContent='읽는 중… ('+k+'/'+fs.length+')';
+      const r={f,url:await fileToDataURL(f),date:'',amt:0,vendor:'',err:false};
+      const i=addRow(r);
+      try{
+        const t=await OCR.job(async()=>OCR.read(await ocrPrep(r.url)));
+        const p=parseReceipt(t);r.date=p.date||'';r.amt=p.amount||0;r.vendor=p.vendor||'';
+        const nums=[...String(t).matchAll(/\d{1,3}(?:,\d{3})+|\d{4,9}/g)].map(x=>num(x[0])).filter(v=>v>=100&&v!==r.amt);
+        const cn=[...new Set(nums)].slice(0,5);
+        const row=m.querySelector('#rr'+i);
+        if(row){row.querySelector('.rd').value=r.date;row.querySelector('.ra').value=r.amt?fmt(r.amt):'';if(cn.length)row.querySelector('.rcn').textContent=' · 영수증에서 읽은 다른 숫자: '+cn.map(fmt).join(', ')}
+      }catch(err){console.error(err);r.err=true;ocrMsg('자동 인식을 쓸 수 없습니다: '+(err.message||err)+' — 날짜·금액을 직접 입력하면 같은 방식으로 찾습니다. (회사망에서 cdn.jsdelivr.net 접속이 막혀 있으면 인식이 되지 않습니다)','bad')}
+      paint(i);
+    }
+    $m('#rmCnt').textContent='';if(!$m('#ocrBar').classList.contains('bad'))ocrMsg('읽기를 마쳤습니다. 날짜·금액이 맞는지 확인하고 첨부하세요.','ok');
+  };
+  $m('#rmGo').onclick=async()=>{
+    let n=0;const bad=[];
+    for(let i=0;i<R.length;i++){
+      const r=R[i];if(!(r.chk&&r.docId&&!r.done))continue;
+      const d=docs.find(x=>x.id===r.docId);if(!d)continue;
+      if(!(await needUnlock(d))){bad.push(r.f.name+' (잠금)');continue}
+      try{
+        await Store.hydrate(d);
+        const nf=new File([r.f],nameOf(r),{type:r.f.type});
+        const k=await addFiles([nf],d);
+        if(k){d.updated=Date.now();await Store.save(d);r.done=true;n++}else bad.push(r.f.name)
+      }catch(e){console.error(e);bad.push(r.f.name)}
+      paint(i);
+    }
+    toast(n+'장을 결의서에 첨부했습니다'+(bad.length?' · 실패: '+bad.join(', '):''),5000);
+  };
+}
 function ocrMsg(t,cls){const b=$('#ocrBar');if(!b)return;b.textContent=t;b.className='ocrbar on'+(cls?' '+cls:'')}
 async function ocrPrep(url){
   const im=await loadImg(url);
