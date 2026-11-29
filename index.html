@@ -378,6 +378,8 @@ label{font-weight:500;color:#475467}
 .bl2 tr.hl td{background:var(--pri-soft)!important}.bl2 tr.hl td:first-child{box-shadow:inset 3px 0 0 var(--pri)}
 .bl2 .rb .rbo{border-radius:999px}
 #blDrop{border:2px dashed #c7d2fe!important;border-radius:14px!important;background:#f8faff!important;transition:.15s}#blDrop:hover{border-color:var(--pri)!important;background:var(--pri-soft)!important}
+.rl{flex:1 1 130px;display:flex;flex-direction:column;gap:2px}.rl input{width:100%}
+@media(max-width:640px){#rmList>div{grid-template-columns:56px 1fr!important}#rmList img{width:56px!important;height:72px!important}.modal .box{padding:12px!important}.rl{flex:1 1 100%!important}#rmList .ra{width:100%!important}}
 .acpw{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}.acpw input{width:210px}.acpw .muted{flex:1 1 260px;font-size:12.5px}
 </style>
 </head>
@@ -4990,7 +4992,12 @@ const OCR={
 };
 
 /* ---------- 영수증 자동 매칭: 영수증을 읽어 날짜·금액이 같은 결의서에 증빙으로 붙이고 파일명을 바꿉니다 ---------- */
-function openReceiptMatch(){
+const RP={
+  db(){return this._d||(this._d=new Promise((ok,no)=>{const q=indexedDB.open('jichulRcpt',1);q.onupgradeneeded=()=>q.result.createObjectStore('k');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)}))},
+  async get(){try{const d=await this.db();return await new Promise(ok=>{const q=d.transaction('k').objectStore('k').get('pending');q.onsuccess=()=>ok(q.result||[]);q.onerror=()=>ok([])})}catch(e){return[]}},
+  async set(v){try{const d=await this.db();d.transaction('k','readwrite').objectStore('k').put(v,'pending')}catch(e){}}
+};
+async function openReceiptMatch(){
   if(!S.saved){toast('먼저 설정에서 시설 정보를 입력하고 저장하세요');renderSettings();return}
   const pool=()=>adocs().filter(d=>dk(d)!=='in').sort(byNo);
   const lab=d=>(d.no||'')+' · '+(d.date||'날짜없음')+' · '+fmt(sumOf(d))+'원 · '+(((d.items||[]).find(i=>i.memo)||{}).memo||(((d.items||[])[0]||{}).vendor)||'');
@@ -5002,6 +5009,7 @@ function openReceiptMatch(){
    +'<div id="ocrBar" class="ocrbar"></div><div id="rmList" style="margin-top:10px"></div>'
    +'<div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><span class="muted" id="rmSum" style="margin-right:auto"></span><button class="pri" id="rmGo" disabled>체크한 영수증 첨부</button></div></div>';
   const R=[];const $m=q=>m.querySelector(q);
+  let svT=0;const saveP=()=>{clearTimeout(svT);svT=setTimeout(()=>RP.set(R.filter(r=>!r.done).map(r=>({url:r.url,name:r.f.name,type:r.f.type,date:r.date,amt:r.amt,vendor:r.vendor,docId:r.docId,chk:r.chk,manual:r.manual,err:r.err}))),250)};
   const safe=t=>String(t||'').replace(/[\\/:*?"<>|\s]+/g,'').slice(0,20);
   const nameOf=r=>{const ext=((r.f.name||'').match(/\.[A-Za-z0-9]+$/)||['.jpg'])[0].toLowerCase();return (r.date||'날짜미상').replace(/-/g,'')+'_'+(r.amt||0)+(safe(r.vendor)?'_'+safe(r.vendor):'')+ext};
   const cands=r=>r.date&&r.amt?pool().filter(d=>d.date===r.date&&sumOf(d)===r.amt):[];
@@ -5016,7 +5024,7 @@ function openReceiptMatch(){
     sel.innerHTML='<option value="">— 결의서 선택 —</option>'+(c.length?'<optgroup label="날짜·금액 일치">'+c.map(d=>'<option value="'+d.id+'">'+esc(lab(d))+'</option>').join('')+'</optgroup>':'')+'<optgroup label="전체 결의서">'+pool().filter(d=>!c.includes(d)).map(d=>'<option value="'+d.id+'">'+esc(lab(d))+'</option>').join('')+'</optgroup>';
     sel.value=r.docId||'';tr.querySelector('.rck').checked=!!r.chk&&!!r.docId;tr.querySelector('.rck').disabled=!r.docId||r.done;
     tr.querySelector('.rnm').textContent=nameOf(r);
-    sumUp();
+    sumUp();saveP();
   }
   function addRow(r){
     const i=R.push(r)-1;
@@ -5026,7 +5034,7 @@ function openReceiptMatch(){
      +'<label class="rl"><span class="muted">날짜</span><input type="date" class="rd" value="'+(r.date||'')+'"></label>'
      +'<label class="rl"><span class="muted">금액</span><input type="text" class="ra" inputmode="numeric" value="'+(r.amt?fmt(r.amt):'')+'" style="width:120px;text-align:right"></label>'
      +'<label class="rl" style="flex:1;min-width:220px"><span class="muted">붙일 결의서</span><select class="rdoc" style="width:100%"></select></label>'
-     +'<label style="display:flex;gap:5px;align-items:center;padding-bottom:8px"><input type="checkbox" class="rck"> 첨부</label><span class="rst" style="padding-bottom:8px"></span></div>'
+     +'<label style="display:flex;gap:5px;align-items:center;padding-bottom:8px;white-space:nowrap"><input type="checkbox" class="rck" style="width:auto"> 첨부</label><span class="rst" style="padding-bottom:8px"></span></div>'
      +'<div class="muted rcd" style="margin-top:6px;font-size:12px">저장 파일명: <b class="rnm"></b><span class="rcn"></span></div></div>';
     $m('#rmList').appendChild(tr);
     tr.querySelector('.rd').onchange=e=>{r.date=e.target.value;r.manual=false;paint(i)};
@@ -5067,6 +5075,16 @@ function openReceiptMatch(){
     }
     $m('#rmCnt').textContent='';if(!$m('#ocrBar').classList.contains('bad'))ocrMsg('읽기를 마쳤습니다. 날짜·금액이 맞는지 확인하고 첨부하세요.','ok');
   }
+  (async()=>{
+    const old=await RP.get();if(!old.length)return;
+    for(const o of old){
+      const f=new File([await (await fetch(o.url)).blob()],o.name||'receipt.jpg',{type:o.type||'image/jpeg'});
+      const i=addRow({f,url:o.url,date:o.date||'',amt:o.amt||0,vendor:o.vendor||'',err:!!o.err,docId:o.docId||'',chk:!!o.chk,manual:!!o.manual});
+      const row=m.querySelector('#rr'+i);if(row){row.querySelector('.rd').value=o.date||'';row.querySelector('.ra').value=o.amt?fmt(o.amt):''}
+      paint(i);
+    }
+    ocrMsg('이전에 올려 둔 영수증 '+old.length+'장을 불러왔습니다. 이어서 확인하고 첨부하세요.','ok');
+  })();
   $m('#rmGo').onclick=async()=>{
     let n=0;const bad=[];
     for(let i=0;i<R.length;i++){
@@ -5081,7 +5099,7 @@ function openReceiptMatch(){
       }catch(e){console.error(e);bad.push(r.f.name)}
       paint(i);
     }
-    toast(n+'장을 결의서에 첨부했습니다'+(bad.length?' · 실패: '+bad.join(', '):''),5000);
+    saveP();toast(n+'장을 결의서에 첨부했습니다'+(bad.length?' · 실패: '+bad.join(', '):''),5000);
   };
 }
 function ocrMsg(t,cls){const b=$('#ocrBar');if(!b)return;b.textContent=t;b.className='ocrbar on'+(cls?' '+cls:'')}
