@@ -380,6 +380,7 @@ label{font-weight:500;color:#475467}
 #blDrop{border:2px dashed #c7d2fe!important;border-radius:14px!important;background:#f8faff!important;transition:.15s}#blDrop:hover{border-color:var(--pri)!important;background:var(--pri-soft)!important}
 .rl{flex:1 1 130px;display:flex;flex-direction:column;gap:2px}.rl input{width:100%}
 @media(max-width:640px){#rmList>div{grid-template-columns:56px 1fr!important}#rmList img{width:56px!important;height:72px!important}.modal .box{padding:12px!important}.rl{flex:1 1 100%!important}#rmList .ra{width:100%!important}}
+.bkpg a.ed{cursor:pointer;margin-left:5px;color:var(--pri);text-decoration:none;font-size:12px;padding:0 3px;border-radius:4px}.bkpg a.ed:hover{background:var(--pri-soft)}
 .acpw{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}.acpw input{width:210px}.acpw .muted{flex:1 1 260px;font-size:12.5px}
 </style>
 </head>
@@ -4453,7 +4454,7 @@ function fundCol(t){
 const chunk=(a,n)=>[a];   /* 쪽 나누기는 fitPages 가 실제 높이를 재서 합니다 */
 function bkPage(ref,title,sub,inner){return '<section class="page bkpg"><div class="pg-in bkp"><div class="bk-ref">'+ref+'</div><div class="bk-title">'+title+'</div>'+(sub?'<div class="bk-sub">'+sub+'</div>':'')+inner+'</div></section>'}
 const lk=(t,scr)=>scr?'<a class="lk" data-doc="'+t.docId+'">'+esc(t.no)+'</a>':esc(t.no);
-const memoCell=(t,scr)=>scr?'<a class="lk" data-doc="'+t.docId+'" title="클릭하면 결의서를 팝업으로 봅니다">'+esc(t.memo||'')+' ('+esc(t.no)+')</a>':esc(t.memo||'')+' ('+esc(t.no)+')';
+const memoCell=(t,scr)=>scr?'<a class="lk" data-doc="'+t.docId+'" title="클릭하면 결의서를 팝업으로 봅니다">'+esc(t.memo||'')+' ('+esc(t.no)+')</a><a class="ed" data-ed="'+t.docId+'|'+t.row+'" title="이 줄의 계정과목 수정">✎</a>':esc(t.memo||'')+' ('+esc(t.no)+')';
 const hlc=(t,scr)=>scr&&BK.hl&&t.docId===BK.hl?' class="hl"':'';
 const cg=a=>'<colgroup>'+a.map(w=>'<col style="width:'+w+'%">').join('')+'</colgroup>';
 const emptyPage=(ref,title,sub,y)=>bkPage(ref,title,sub,'<div class="empty">'+esc(y)+'년도에 해당하는 거래가 없습니다.</div>');
@@ -4663,6 +4664,67 @@ function reverseDlg(o){
   };
   sumUp();
 }
+
+/* ---------- 과목 선택 도우미 (가져오기 미리보기 · 장부에서 바로 수정 공용) ---------- */
+function acctOpts(list,r){
+  return '<option value="">(과목 미정)</option>'+list.map((g,gi)=>'<optgroup label="'+esc(g[1])+'">'+g[2].map((h,hi)=>h[2].map((mm,mi)=>{
+    const sel=r&&r.gwanC===g[0]&&r.hangC===h[0]&&r.mokC===mm[0];
+    return '<option value="'+gi+'.'+hi+'.'+mi+'"'+(sel?' selected':'')+'>'+esc(h[1]===mm[1]?mm[1]:h[1]+' › '+mm[1])+'</option>'}).join('')).join('')+'</optgroup>').join('');
+}
+function pickAcct(list,val,kind){
+  if(!val)return {r:null};
+  const [gi,hi,mi]=val.split('.').map(Number),g=list[gi],h=g[2][hi],mm=h[2][mi];
+  let txt='';
+  if(h[1].includes('○○')||mm[1].includes('○○')){
+    txt=(prompt('"'+mm[1]+'"의 ○○ 부분을 입력하세요 (예: 해오름사업)','')||'').trim();
+    if(!txt)return {cancel:true};
+  }
+  const rw={gwanC:g[0],hangC:h[0],mokC:mm[0],hangRaw:h[1],mokRaw:mm[1]};
+  return {r:Object.assign({kind,memo:''},rw,{hang:h[1].replace(/○○/g,txt),mok:mm[1].replace(/○○/g,txt),txt})};
+}
+function findMokCode(list,g,h,m){
+  for(const gg of list)if(gg[0]===g)for(const hh of gg[2])if(hh[0]===h)for(const mm of hh[2])if(mm[0]===m)return {gwanC:gg[0],hangC:hh[0],mokC:mm[0],hangRaw:hh[1],mokRaw:mm[1],hang:hh[1],mok:mm[1]};
+  return null;
+}
+const memKey=(ft,kind,t)=>ft+'|'+kind+'|'+normMemo(t);
+function memPut(ft,kind,text,r){
+  S.clsMem=S.clsMem||{};const k=memKey(ft,kind,text);
+  if(r)S.clsMem[k]={g:r.gwanC,h:r.hangC,m:r.mokC,txt:r.txt||''};else delete S.clsMem[k];
+}
+/* 장부에서 한 줄의 계정과목을 바로 고칩니다 */
+async function acctEditDlg(docId,row){
+  const d=docs.find(x=>x.id===docId);if(!d)return;
+  if(!(await needUnlock(d)))return;
+  normDoc(d);const it=(d.items||[])[row];if(!it)return;
+  const kind=d.kind==='in'?'in':'out',tp=ACC_TYPES.find(x=>x.id===d.fType),list=tp?tp[kind]:null;
+  if(!list){toast('이 회계구분에는 과목표가 없어 바꿀 수 없습니다. 결의서에서 직접 입력하세요');return}
+  const cur0=it.acct||d.mok||'',L0=locateMok(d,cur0);
+  const key=normMemo(it.memo||it.vendor);
+  const same=[];adocs().forEach(x=>{if((x.kind==='in'?'in':'out')!==kind)return;(x.items||[]).forEach((i,ix)=>{if(filled(i)&&num(i.amt)&&!(x===d&&ix===row)&&normMemo(i.memo||i.vendor)===key)same.push([x,i])})});
+  const m=document.createElement('div');m.className='modal';document.body.appendChild(m);
+  m.innerHTML='<div class="box" style="max-width:560px;width:94vw;text-align:left;padding:16px"><h3 style="margin-top:0">계정과목 수정</h3>'
+   +'<div class="muted" style="margin-bottom:8px">결의서 <b>'+esc(d.no)+'</b> · '+esc(it.memo||it.vendor||'')+' · <b>'+fmt(num(it.amt))+'원</b><br>지금 과목: <b>'+esc(cur0||'(과목 미정)')+'</b></div>'
+   +'<label>바꿀 계정과목</label><select id="aeA" style="width:100%">'+acctOpts(list,L0?{gwanC:L0.g,hangC:L0.h,mokC:L0.m}:null)+'</select>'
+   +(same.length?'<label class="rbo" style="margin:10px 0 0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="aeAll" style="width:auto"> 같은 적요의 다른 '+same.length+'건도 함께 바꾸기</label>':'')
+   +'<label class="rbo" style="margin:6px 0 0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="aeMem" style="width:auto" checked> 다음 통장 거래내역 가져오기에도 이 적요는 이 과목으로 적용</label>'
+   +'<div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button id="aeNo">취소</button><button class="pri" id="aeOk">변경</button></div></div>';
+  m.onclick=e=>{if(e.target===m||e.target.id==='aeNo')m.remove()};
+  m.querySelector('#aeOk').onclick=async()=>{
+    const v=m.querySelector('#aeA').value;if(!v){toast('계정과목을 선택하세요');return}
+    const pk=pickAcct(list,v,kind);if(pk.cancel)return;const r=pk.r;
+    const targets=[[d,it]];if(m.querySelector('#aeAll')&&m.querySelector('#aeAll').checked)same.forEach(x=>targets.push(x));
+    const ds=new Set();
+    for(const [x,i] of targets){if(x!==d&&!(await needUnlock(x)))continue;i.acct=r.mok;delete i.xg;delete i.xh;ds.add(x)}
+    for(const x of ds){
+      const names=new Set((x.items||[]).filter(filled).map(q=>q.acct||''));
+      if(names.size===1){setMokByName(x,r.mok);if(r.txt){x.hangCustom=r.hangRaw.includes('○○')?r.txt:'';x.mokCustom=r.mokRaw.includes('○○')?r.txt:'';x.gwanC=r.gwanC;x.hangC=r.hangC;x.mokC=r.mokC;applyAcct(x)}}
+      else x.acctAuto=false;
+      x.updated=Date.now();await Store.save(x);
+    }
+    if(m.querySelector('#aeMem').checked){memPut(d.fType,kind,it.memo||it.vendor,r);saveS();Store.saveProfile()}
+    m.remove();toast('"'+r.mok+'"으로 '+targets.length+'건의 과목을 바꿨습니다',3500);renderBooks();
+  };
+}
 function bulkDlg(){
   const kinds=['in','out'].filter(k=>missItems(k).length);
   if(!kinds.length){toast('과목이 정해지지 않은 항목이 없습니다');return}
@@ -4869,7 +4931,7 @@ function renderBooks(){
   const ka=$('#kAcct');if(ka)ka.onchange=()=>{BK.acct=ka.value;renderBooks()};
   const ke=$('#kExp');if(ke)ke.onchange=()=>{BK.exp=ke.value;renderBooks()};
   const ko=$('#kOpen');if(ko)ko.onchange=()=>{S.open=S.open||{};S.open[BK.year]=num(ko.value);saveS();Store.saveProfile();renderBooks()};
-  box.onclick=e=>{const a=e.target.closest('a.lk');if(a){e.preventDefault();bkPopup(a.dataset.doc)}};
+  box.onclick=e=>{const ed=e.target.closest('a.ed');if(ed){e.preventDefault();const [id,rw]=ed.dataset.ed.split('|');acctEditDlg(id,+rw);return}const a=e.target.closest('a.lk');if(a){e.preventDefault();bkPopup(a.dataset.doc)}};
   box.querySelectorAll('input.bud').forEach(i=>i.onchange=()=>{
     S.bud=S.bud||{};const y=BK.year;S.bud[y]=S.bud[y]||{};const o=S.bud[y][i.dataset.k]=S.bud[y][i.dataset.k]||{};
     o[i.dataset.f]=i.dataset.f==='n'?i.value:(num(i.value)||'');
@@ -4924,21 +4986,47 @@ async function importBank(file){
   const have=new Set();adocs().forEach(d=>(d.items||[]).forEach(i=>{if(i.bk)have.add(i.bk)}));
   const fresh=res.txs.filter(t=>!have.has(t.key)),dup=res.txs.length-fresh.length;
   if(!fresh.length){toast('이미 가져온 거래입니다. 새로 만들 결의서가 없습니다.',5000);return}
-  const groups={};fresh.forEach(t=>{t.r=classifyText(t.memo+' '+t.vendor,S_fType(),t.kind);const k=t.date+'|'+t.kind+'|'+(t.r?(t.r.gwanC||'')+'.'+(t.r.hangC||'')+'.'+(t.r.mokC||''):'미분류');(groups[k]=groups[k]||[]).push(t)});
-  const keys=Object.keys(groups).sort();
+  const ft=S_fType(),tp=ACC_TYPES.find(x=>x.id===ft),mem=S.clsMem||{};
+  fresh.forEach(t=>{
+    t.k2=normMemo(t.memo||t.vendor);t.r=null;t.ed=false;t.mem=false;
+    const mm=mem[ft+'|'+t.kind+'|'+t.k2];
+    if(mm&&tp){const f=findMokCode(tp[t.kind],mm.g,mm.h,mm.m);if(f){t.r=Object.assign({kind:t.kind,memo:''},f,{hang:f.hangRaw.replace(/○○/g,mm.txt||''),mok:f.mokRaw.replace(/○○/g,mm.txt||''),txt:mm.txt||''});t.ed=true;t.mem=true}}
+    if(!t.r)t.r=classifyText((t.memo||'')+' '+(t.vendor||''),ft,t.kind);
+  });
+  const codeOf=t=>t.r?(t.r.gwanC||'')+'.'+(t.r.hangC||'')+'.'+(t.r.mokC||''):'미분류';
+  const build=()=>{const g={};fresh.forEach(t=>{const k=t.date+'|'+t.kind+'|'+codeOf(t);(g[k]=g[k]||[]).push(t)});return g};
   const m=document.createElement('div');m.className='modal bk';
-  const sum=a=>a.reduce((x,t)=>x+t.amt,0);
   const nIn=fresh.filter(t=>t.kind==='in').length,nOut=fresh.length-nIn;
-  m.innerHTML='<div class="box" style="max-width:720px;width:94vw;text-align:left"><h3>통장 거래내역 가져오기</h3>'
-    +'<div class="muted">거래 '+fresh.length+'건 (수입 '+nIn+' · 지출 '+nOut+') → 결의서 <b>'+keys.length+'</b>건이 만들어집니다. 같은 날짜라도 <b>관·항·목이 같은 거래끼리만</b> 한 결의서로 묶이고, 과목을 알 수 없는 거래는 따로 묶입니다.'
-    +(dup?' <br>이미 가져온 거래 '+dup+'건은 제외했습니다.':'')+(res.skipped?' <br>날짜를 읽지 못한 행 '+res.skipped+'개는 건너뜁니다.':'')+'</div>'
-    +'<div class="scroll"><table><tr><th>날짜</th><th>구분</th><th>과목</th><th>건수</th><th style="text-align:right">금액</th><th>적요(앞 2건)</th></tr>'
-    +keys.map(k=>{const [dt,kd]=k.split('|'),a=groups[k];return '<tr><td>'+dt+'</td><td><span class="tag '+(kd==='in'?'in':'')+'">'+(kd==='in'?'수입':'지출')+'</span></td><td>'+esc(a[0].r?a[0].r.mok:'미분류')+'</td><td>'+a.length+'</td><td class="r">'+fmt(sum(a))+'</td><td>'+esc(a.slice(0,2).map(t=>t.memo||'(내용 없음)').join(' / '))+'</td></tr>'}).join('')
-    +'</table></div><div class="row" style="margin-top:10px"><button class="pri" id="bkOk">결의서 '+keys.length+'건 만들기</button><button id="bkNo">취소</button></div>'
-    +'<div class="muted" style="margin-top:8px">만든 뒤 적요·과목을 확인하고, 증빙 사진을 붙이세요. 입금자 이름처럼 과목을 알 수 없는 건은 과목을 직접 선택해야 합니다.</div></div>';
-  document.body.appendChild(m);
-  m.onclick=e=>{if(e.target===m||e.target.id==='bkNo')m.remove()};
-  $('#bkOk').onclick=async()=>{
+  const ST={only:false,rem:true};
+  const unsure=t=>!t.r||t.r.mok.includes('○○')||t.r.hang.includes('○○');
+  const draw=()=>{
+    const keep=m.querySelector('.bkscr'),sc=keep?keep.scrollTop:0,groups=build(),nk=Object.keys(groups).length,nU=fresh.filter(unsure).length;
+    const rows=fresh.map((t,i)=>({t,i})).filter(x=>!ST.only||unsure(x.t));
+    m.innerHTML='<div class="box" style="max-width:980px;width:96vw;text-align:left;max-height:94vh;display:flex;flex-direction:column;padding:14px"><h3 style="margin-top:0">통장 거래내역 가져오기</h3>'
+    +'<div class="muted">거래 '+fresh.length+'건 (수입 '+nIn+' · 지출 '+nOut+') → 결의서 <b>'+nk+'</b>건이 만들어집니다. 같은 날짜라도 <b>관·항·목이 같은 거래끼리만</b> 한 결의서로 묶입니다.'
+    +(dup?' 이미 가져온 거래 '+dup+'건은 제외했습니다.':'')+(res.skipped?' 날짜를 읽지 못한 행 '+res.skipped+'개는 건너뜁니다.':'')
+    +'<br><b>과목이 틀린 거래는 오른쪽 목록에서 바로 고치세요.</b> 같은 적요의 다른 거래도 함께 바뀝니다.</div>'
+    +'<div class="row" style="gap:14px;margin:8px 0;align-items:center;flex-wrap:wrap"><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="bkOnly" style="width:auto"'+(ST.only?' checked':'')+'> 과목 미정·확인 필요 '+nU+'건만 보기</label>'
+    +'<label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="bkRem" style="width:auto"'+(ST.rem?' checked':'')+'> 고친 과목을 기억해 다음 가져오기에도 적용</label></div>'
+    +'<div class="bkscr" style="overflow:auto;flex:1;min-height:160px;border:1px solid var(--line);border-radius:10px"><table class="dl" style="box-shadow:none"><tr><th style="width:92px">날짜</th><th style="width:64px">구분</th><th>적요</th><th style="width:100px;text-align:right">금액</th><th style="width:300px">계정과목</th></tr>'
+    +(rows.length?rows.map(({t,i})=>'<tr><td>'+t.date+'</td><td style="white-space:nowrap"><span class="tag '+(t.kind==='in'?'in':'')+'">'+(t.kind==='in'?'수입':'지출')+'</span></td><td>'+esc(t.memo||t.vendor||'(내용 없음)')+(t.mem?' <span class="bdg ok">기억됨</span>':'')+'</td><td class="r">'+fmt(t.amt)+'</td><td><select class="bkS" data-i="'+i+'" style="width:100%;'+(unsure(t)?'background:#fffaeb;border-color:#fedf89':'')+'">'+(tp?acctOpts(tp[t.kind],t.r):'<option>(과목표 없음)</option>')+'</select></td></tr>').join(''):'<tr><td colspan="5" class="muted" style="padding:14px;text-align:center">확인할 거래가 없습니다.</td></tr>')
+    +'</table></div><div class="row" style="margin-top:10px"><button class="pri" id="bkOk">결의서 '+nk+'건 만들기</button><button id="bkNo">취소</button></div>'
+    +'<div class="muted" style="margin-top:6px">만든 뒤에도 장부에서 줄마다 ✎ 버튼으로 과목을 고칠 수 있습니다.</div></div>';
+    const ns=m.querySelector('.bkscr');ns.scrollTop=sc;
+    m.querySelector('#bkOnly').onchange=e=>{ST.only=e.target.checked;draw()};
+    m.querySelector('#bkRem').onchange=e=>{ST.rem=e.target.checked};
+    m.querySelectorAll('.bkS').forEach(sel=>sel.onchange=()=>{
+      const t=fresh[+sel.dataset.i],pk=pickAcct(tp[t.kind],sel.value,t.kind);
+      if(pk.cancel){draw();return}
+      const same=fresh.filter(x=>x.kind===t.kind&&x.k2===t.k2);
+      same.forEach(x=>{x.r=pk.r?Object.assign({},pk.r):null;x.ed=true;x.mem=false;x.user=true});
+      if(same.length>1)toast('같은 적요 '+same.length+'건의 과목을 함께 바꿨습니다',2500);
+      draw();
+    });
+    m.querySelector('#bkOk').onclick=create;
+  };
+  async function create(){
+    const groups=build(),keys=Object.keys(groups).sort();
     m.remove();toast('결의서를 만드는 중…',8000);
     let made=0,added=0;
     for(const k of keys){
@@ -4956,15 +5044,24 @@ async function importBank(file){
         const it={acct:(r&&!r.mok.includes('○○'))?r.mok:'',memo:t.memo,amt:t.amt,vendor:t.vendor===t.memo?'':t.vendor,fund:'',bk:t.key};
         d.items.push(it);added++;
       }
-      if(d.acctAuto!==false)autoClassify(d);
+      const edT=groups[k].find(t=>t.ed&&t.r);
+      if(edT){
+        const r=edT.r;d.gwanC=r.gwanC;d.hangC=r.hangC;d.mokC=r.mokC;
+        d.hangCustom=(r.hangRaw||'').includes('○○')?(r.txt||bizBase(d)):'';d.mokCustom=(r.mokRaw||'').includes('○○')?(r.txt||bizBase(d)):'';
+        applyAcct(d);d.acctAuto=false;
+      }else if(d.acctAuto!==false&&!groups[k].some(t=>t.ed))autoClassify(d);
       (d.items||[]).forEach(i=>{if(!i.acct&&d.mok)i.acct=d.mok});
       d.updated=Date.now();
       await Store.save(d);if(isNew)made++;
     }
+    if(ST.rem){fresh.filter(t=>t.user).forEach(t=>memPut(ft,t.kind,t.memo||t.vendor,t.r));saveS();Store.saveProfile()}
     if(res.opening){const y=res.opening.date.slice(0,4);S.open=S.open||{};if(S.open[y]===undefined){S.open[y]=res.opening.amt;saveS();Store.saveProfile()}}
     toast('결의서 '+made+'건을 만들고 장부에 반영했습니다 (거래 '+added+'건)',5000);
     openBooks('cash',{year:keys[0].slice(0,4),month:+keys[0].slice(5,7)});
-  };
+  }
+  document.body.appendChild(m);
+  m.onclick=e=>{if(e.target===m||e.target.id==='bkNo')m.remove()};
+  draw();
 }
 
 /* ---------- 증빙 자동 인식 (OCR) : 브라우저 안에서 처리, 사진은 서버로 보내지 않습니다 ---------- */
