@@ -366,7 +366,7 @@ label{font-weight:500;color:#475467}
 .bdg{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px}.bdg.ok{background:var(--pri-soft);color:var(--pri2)}.bdg.no{background:#fffaeb;color:#b54708}
 .dl th{position:sticky;top:0;z-index:1}
 .dl .sm{border-radius:8px}.dl .bDel{opacity:.75}.dl tr.item:hover .bDel{opacity:1}
-.bktabs{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:10px;margin-top:0;padding:0}.bkgrp{flex:0 0 auto}.seg button{padding:5px 5px!important;font-size:12px;white-space:nowrap}.seg{padding:2px}.bktabs{gap:6px!important}
+.bktabs{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:0;padding:0}.bkgrp{flex:0 0 auto}.seg button{padding:5px 5px!important;font-size:12px;white-space:nowrap}.seg{padding:2px}.bktabs{gap:6px!important}
 .topbar:has(.bkf){flex-wrap:nowrap}.topbar:has(.bkf) h1{flex:0 0 auto;min-width:0;white-space:nowrap}.topbar:has(.bkf) button{white-space:nowrap}.bkf{justify-content:flex-start;display:flex;gap:10px;align-items:flex-end;flex:1;flex-wrap:nowrap;margin:0 0 0 10px;min-width:0}.bkf>div{flex:0 0 auto}.bkf>div:nth-child(n+3){flex:0 1 auto;min-width:0}.bkf select{min-width:84px}.bkf #kAcct,.bkf #kExp{max-width:170px;width:100%;text-overflow:ellipsis}.bkf>div>div,.bkf>div{white-space:nowrap}.bkf>div{min-width:0}.bkf label{font-size:11px;margin:0 0 2px}.bkf select,.bkf input{padding:5px 8px;font-size:13px;min-width:0;width:auto}.bkf #kOpen{width:120px}.bkf .sm{margin-top:4px}
 .bkgrp{display:flex;flex-direction:column;gap:5px}.bkl{font-size:11px;font-weight:700;color:var(--sub);letter-spacing:.04em}
 .seg{display:inline-flex;flex-wrap:wrap;gap:2px;background:#f2f4f8;border-radius:10px;padding:3px}
@@ -4457,7 +4457,7 @@ const lk=(t,scr)=>scr?'<a class="lk" data-doc="'+t.docId+'">'+esc(t.no)+'</a>':e
 const memoCell=(t,scr)=>scr?'<a class="lk" data-doc="'+t.docId+'" title="클릭하면 결의서를 팝업으로 봅니다">'+esc(t.memo||'')+' ('+esc(t.no)+')</a><a class="ed" data-ed="'+t.docId+'|'+t.row+'" title="이 줄의 계정과목 수정">✎</a>':esc(t.memo||'')+' ('+esc(t.no)+')';
 const hlc=(t,scr)=>scr&&BK.hl&&t.docId===BK.hl?' class="hl"':'';
 const cg=a=>'<colgroup>'+a.map(w=>'<col style="width:'+w+'%">').join('')+'</colgroup>';
-const emptyPage=(ref,title,sub,y)=>bkPage(ref,title,sub,'<div class="empty">'+esc(y)+'년도에 해당하는 거래가 없습니다.</div>');
+const emptyPage=(ref,title,sub,y)=>bkPage(ref,title,sub,'<div class="empty">'+esc(y)+'년도에 해당하는 거래가 없습니다.<br><br>위의 <b>📥 통장 거래내역(엑셀) 불러오기</b>로 거래내역을 가져오거나 <b>＋ 거래 직접 입력</b>으로 입력하면 이 장부가 만들어집니다.</div>');
 
 function bkLedger(year,scr,all){
   const T=booksTx(year,true),corp=corpUse(),ref=corp?'[별지 제25호서식]':'[별지 제25호의2서식]',title='총 계 정 원 장('+useLbl()+')';
@@ -4725,6 +4725,78 @@ async function acctEditDlg(docId,row){
     m.remove();toast('"'+r.mok+'"으로 '+targets.length+'건의 과목을 바꿨습니다',3500);renderBooks();
   };
 }
+
+const txCode=t=>t.r?(t.r.gwanC||'')+'.'+(t.r.hangC||'')+'.'+(t.r.mokC||''):'미분류';
+/* 거래(날짜·구분·적요·금액·과목)들을 결의서로 묶어 만들고 장부에 반영합니다. 같은 날짜·구분·관항목이면 기존 결의서에 더합니다 */
+async function createFromTxs(txs){
+  const groups={};txs.forEach(t=>{const k=t.date+'|'+t.kind+'|'+txCode(t);(groups[k]=groups[k]||[]).push(t)});
+  const keys=Object.keys(groups).sort();
+  let made=0,added=0;
+  for(const k of keys){
+    const [dt,kd,cd]=k.split('|');
+    const sameCls=x=>cd==='미분류'?!x.mokC:((x.gwanC||'')+'.'+(x.hangC||'')+'.'+(x.mokC||''))===cd;
+    let d=adocs().find(x=>x.bank&&x.date===dt&&x.kind===kd&&sameCls(x)),isNew=false;
+    if(!d){
+      d=newDoc();isNew=true;
+      d.date=dt;d.year=dt.slice(0,4);d.kind=kd;d.bank=true;d.acctAuto=true;
+      ['balui','gyeoljae','chulnap','deunggi'].forEach(x=>d.d[x]=dt);
+      d.no=autoNo(dt);d.items=[];docs.push(d);
+    }
+    for(const t of groups[k]){
+      const r=t.r;
+      const it={acct:(r&&!r.mok.includes('○○'))?r.mok:'',memo:t.memo,amt:t.amt,vendor:t.vendor===t.memo?'':t.vendor,fund:'',bk:t.key};
+      d.items.push(it);added++;
+    }
+    const edT=groups[k].find(t=>t.ed&&t.r);
+    if(edT){
+      const r=edT.r;d.gwanC=r.gwanC;d.hangC=r.hangC;d.mokC=r.mokC;
+      d.hangCustom=(r.hangRaw||'').includes('○○')?(r.txt||bizBase(d)):'';d.mokCustom=(r.mokRaw||'').includes('○○')?(r.txt||bizBase(d)):'';
+      applyAcct(d);d.acctAuto=false;
+    }else if(d.acctAuto!==false&&!groups[k].some(t=>t.ed))autoClassify(d);
+    (d.items||[]).forEach(i=>{if(!i.acct&&d.mok)i.acct=d.mok});
+    d.updated=Date.now();
+    await Store.save(d);if(isNew)made++;
+  }
+  return {made,added};
+}
+/* 장부에서 거래를 직접 입력 (총계정원장·현금출납부에 바로 반영되고 결의서가 함께 만들어집니다) */
+function txAddDlg(){
+  if(!S.saved){toast('먼저 설정에서 시설 정보를 입력하고 저장하세요');renderSettings();return}
+  const ft=S_fType(),tp=ACC_TYPES.find(x=>x.id===ft);
+  const yr=String(BK.year||S.year||new Date().getFullYear());
+  const m=document.createElement('div');m.className='modal';document.body.appendChild(m);
+  let kind='out',r=null,manual=false;
+  m.innerHTML='<div class="box" style="max-width:560px;width:94vw;text-align:left;padding:16px"><h3 style="margin-top:0">거래 직접 입력</h3>'
+   +'<div class="muted" style="margin-bottom:8px">입력한 거래는 총계정원장·현금출납부에 반영되고, 같은 날짜·같은 과목이면 한 결의서로 묶여 지출·수입결의서도 만들어집니다.</div>'
+   +'<div class="grid g2"><div><label>구분</label><select id="txK"><option value="out">지출(출금)</option><option value="in">수입(입금)</option></select></div>'
+   +'<div><label>거래일자</label><input type="date" id="txD" value="'+(String(today()).slice(0,4)===yr?today():yr+'-01-01')+'"></div></div>'
+   +'<label style="margin-top:8px">적요</label><input id="txM" placeholder="예: 한빛문구 사무용품 구입">'
+   +'<div class="grid g2" style="margin-top:8px"><div><label>금액</label><input id="txA" inputmode="numeric" placeholder="0" style="text-align:right"></div><div><label>거래처(선택)</label><input id="txV"></div></div>'
+   +'<label style="margin-top:8px">계정과목 <span class="muted">(적요를 입력하면 자동으로 정해지며, 직접 바꿀 수 있습니다)</span></label><select id="txS" style="width:100%"></select>'
+   +'<div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button id="txNo">취소</button><button class="pri" id="txOk">장부에 입력</button></div></div>';
+  const q=x=>m.querySelector(x);
+  const paint=()=>{q('#txS').innerHTML=tp?acctOpts(tp[kind],r):'<option value="">(과목표 없음)</option>'};
+  const auto=()=>{if(manual)return;r=classifyText((q('#txM').value||'')+' '+(q('#txV').value||''),ft,kind);paint()};
+  q('#txK').onchange=e=>{kind=e.target.value;manual=false;auto()};
+  q('#txM').oninput=auto;q('#txV').oninput=auto;
+  q('#txS').onchange=e=>{if(!tp)return;const pk=pickAcct(tp[kind],e.target.value,kind);if(pk.cancel){paint();return}r=pk.r;manual=true};
+  q('#txA').oninput=e=>{const n=num(e.target.value);e.target.value=n?fmt(n):''};
+  m.onclick=e=>{if(e.target===m||e.target.id==='txNo')m.remove()};
+  q('#txOk').onclick=async()=>{
+    const date=q('#txD').value,memo=q('#txM').value.trim(),amt=num(q('#txA').value);
+    if(!date){toast('거래일자를 입력하세요');return}
+    if(!memo){toast('적요를 입력하세요');return}
+    if(!amt){toast('금액을 입력하세요');return}
+    await Store.ensureYears([date.slice(0,4)]);
+    const t={date,kind,memo,vendor:q('#txV').value.trim(),amt,key:'m'+uid(),r:r?Object.assign({},r):null,ed:manual&&!!r};
+    m.remove();
+    await createFromTxs([t]);
+    if(manual&&r){memPut(ft,kind,memo,r);saveS();Store.saveProfile()}
+    toast('장부에 입력했습니다',3000);
+    openBooks('led',{year:date.slice(0,4)});
+  };
+  auto();q('#txM').focus();
+}
 function bulkDlg(){
   const kinds=['in','out'].filter(k=>missItems(k).length);
   if(!kinds.length){toast('과목이 정해지지 않은 항목이 없습니다');return}
@@ -4910,7 +4982,8 @@ function renderBooks(){
   }
   $('#app').innerHTML='<div class="topbar"><button id="kList">← 목록</button><h1>📒 장부·명세서</h1><div class="bkf" id="bkf"><div><label>회계연도</label><select id="kYear">'+years.map(y=>'<option'+(y===BK.year?' selected':'')+'>'+y+'</option>').join('')+'</select></div><div><label>기간 (인쇄 범위)</label><select id="kPer"><option value="">연간 전체</option>'+[1,2,3,4,5,6,7,8,9,10,11,12].map(m=>'<option value="'+m+'"'+(+BK.per===m?' selected':'')+'>'+m+'월</option>').join('')+'</select></div>'+ctx+'</div><button class="pri" id="kPrint">🖨 이 화면 인쇄</button><button id="kPrintSel">🖨 장부 선택 인쇄</button><button id="kPrintAll">전체 인쇄</button></div>'
     +'<div class="wrap"><div class="card" style="padding:12px 14px">'+'<div class="bktabs">'+[['결의서',['dout','din','dre']],['장부',['led','cash']],['결산서',['rin','rout']],['명세서',['b1','sbiz','sgov','spay','sprj','sexp']]].map(g=>{const ts=BK_TABS.filter(t=>g[1].includes(t[0]));return ts.length?'<div class="bkgrp"><span class="bkl">'+g[0]+'</span><div class="seg">'+ts.map(t=>'<button class="sm'+(BK.tab===t[0]?' on':'')+'" data-t="'+t[0]+'" title="'+t[1]+'">'+t[1].replace('(예산)','')+'</button>').join('')+'</div></div>':''}).join('')+'</div>'
-    +'<div class="muted" style="margin-top:8px">결의서에서 자동으로 작성됩니다. 적요 끝의 <span style="color:#1a56c4;text-decoration:underline">(결의서번호)</span>를 누르면 해당 결의서가 열립니다. '
+    +'<div class="row" style="gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);align-items:center;flex-wrap:wrap"><button class="pri" id="kImp">📥 통장 거래내역(엑셀) 불러오기</button><button id="kAdd">＋ 거래 직접 입력</button><span class="muted" style="flex:1 1 260px">거래내역을 불러오면 <b>총계정원장에 기본으로 입력</b>되고, 지출·수입결의서와 현금출납부·결산서·명세서가 여기서 자동으로 만들어집니다.</span></div>'
+    +'<div class="muted" style="margin-top:8px">적요 끝의 <span style="color:#1a56c4;text-decoration:underline">(결의서번호)</span>를 누르면 해당 결의서가 열립니다. '
     +(BK.tab==='b1'?'<b>노란 칸</b>에 예산액·산출근거를 입력하면 결산서의 예산·증감에 반영됩니다.':'')+'</div></div>'
     +'<div class="pvbox" id="bkv" style="position:static;max-height:none;margin-top:12px"></div></div>';
   const box=$('#bkv');box.innerHTML=bkPages(BK.tab,BK.year,true,false);scalePages(box);
@@ -4925,6 +4998,8 @@ function renderBooks(){
   const h=box.querySelector('tr.hl');if(h)h.scrollIntoView({block:'center'});
   $('#kList').onclick=()=>renderList();
   $('#kYear').onchange=async e=>{BK.year=e.target.value;BK.acct='';await Store.ensureYears([BK.year]);renderBooks()};
+  $('#kImp').onclick=()=>{if(!S.saved){toast('먼저 설정에서 시설 정보를 입력하고 저장하세요');renderSettings();return}$('#fileBank').click()};
+  $('#kAdd').onclick=txAddDlg;
   $('#kPer').onchange=e=>{BK.per=e.target.value;BK.hl=null;renderBooks()};
   document.querySelectorAll('.bktabs [data-t]').forEach(b=>b.onclick=()=>{BK.tab=b.dataset.t;BK.hl=null;renderBooks()});
   const kb=$('#kBulk');if(kb)kb.onclick=bulkDlg;
@@ -5028,36 +5103,11 @@ async function importBank(file){
   async function create(){
     const groups=build(),keys=Object.keys(groups).sort();
     m.remove();toast('결의서를 만드는 중…',8000);
-    let made=0,added=0;
-    for(const k of keys){
-      const [dt,kd,cd]=k.split('|');
-      const sameCls=x=>cd==='미분류'?!x.mokC:((x.gwanC||'')+'.'+(x.hangC||'')+'.'+(x.mokC||''))===cd;
-      let d=adocs().find(x=>x.bank&&x.date===dt&&x.kind===kd&&sameCls(x)),isNew=false;
-      if(!d){
-        d=newDoc();isNew=true;
-        d.date=dt;d.year=dt.slice(0,4);d.kind=kd;d.bank=true;d.acctAuto=true;
-        ['balui','gyeoljae','chulnap','deunggi'].forEach(x=>d.d[x]=dt);
-        d.no=autoNo(dt);d.items=[];docs.push(d);
-      }
-      for(const t of groups[k]){
-        const r=t.r;
-        const it={acct:(r&&!r.mok.includes('○○'))?r.mok:'',memo:t.memo,amt:t.amt,vendor:t.vendor===t.memo?'':t.vendor,fund:'',bk:t.key};
-        d.items.push(it);added++;
-      }
-      const edT=groups[k].find(t=>t.ed&&t.r);
-      if(edT){
-        const r=edT.r;d.gwanC=r.gwanC;d.hangC=r.hangC;d.mokC=r.mokC;
-        d.hangCustom=(r.hangRaw||'').includes('○○')?(r.txt||bizBase(d)):'';d.mokCustom=(r.mokRaw||'').includes('○○')?(r.txt||bizBase(d)):'';
-        applyAcct(d);d.acctAuto=false;
-      }else if(d.acctAuto!==false&&!groups[k].some(t=>t.ed))autoClassify(d);
-      (d.items||[]).forEach(i=>{if(!i.acct&&d.mok)i.acct=d.mok});
-      d.updated=Date.now();
-      await Store.save(d);if(isNew)made++;
-    }
+    const {made,added}=await createFromTxs(fresh);
     if(ST.rem){fresh.filter(t=>t.user).forEach(t=>memPut(ft,t.kind,t.memo||t.vendor,t.r));saveS();Store.saveProfile()}
     if(res.opening){const y=res.opening.date.slice(0,4);S.open=S.open||{};if(S.open[y]===undefined){S.open[y]=res.opening.amt;saveS();Store.saveProfile()}}
     toast('결의서 '+made+'건을 만들고 장부에 반영했습니다 (거래 '+added+'건)',5000);
-    openBooks('cash',{year:keys[0].slice(0,4),month:+keys[0].slice(5,7)});
+    openBooks('led',{year:keys[0].slice(0,4)});
   }
   document.body.appendChild(m);
   m.onclick=e=>{if(e.target===m||e.target.id==='bkNo')m.remove()};
